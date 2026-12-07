@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://acil-satilik-ilanlar.netlify.app/sitemap.xml
