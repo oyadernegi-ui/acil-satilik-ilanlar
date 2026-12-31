@@ -431,7 +431,8 @@ db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);BULUT=true;
 }
 }catch(e){}
 if(!BULUT)document.getElementById('demoBar').style.display='block';
-const DEPO_I='asa_ilanlar_v2', DEPO_M='asa_mesajlar_v1', SON_GORULEN='asa_songorulen';
+const DEPO_I='asa_ilanlar_v2', DEPO_M='asa_mesajlar_v1', SON_GORULEN='asa_songorulen', DEPO_SAHIP='asa_ilanlarim_v1';
+let yuklemeHatasi=false;
 function okuL(k,v){try{return JSON.parse(localStorage.getItem(k))||v}catch(e){return v}}
 function yazL(k,d){try{localStorage.setItem(k,JSON.stringify(d));return true}catch(e){return false}}
 const ORNEK=[
@@ -442,27 +443,45 @@ const ORNEK=[
 {id:5,kat:'emlak',tur:'satilik',baslik:'Satılık Müstakil Bahçeli Ev',fiyat:4250000,sehir:'Antalya',ilce:'Döşemealtı',mahalle:'Yeniköy',ikon:'🏡',aciklama:'500 m² arsa, 3+1, müstakil giriş. Tapu hazır.',ad:'Fatma S.',tel:'0542 888 99 00',fotolar:[]},
 {id:6,kat:'ikinci-el',tur:'satilik',baslik:'L Koltuk Takımı (Az Kullanılmış)',fiyat:8500,sehir:'İstanbul',ilce:'Beylikdüzü',mahalle:'Gürpınar',ikon:'🛋️',aciklama:'Gri renk, yataklı, temiz. Nakliye alıcıya ait.',ad:'Zeynep A.',tel:'0530 123 45 67',fotolar:[]},
 ];
+function ilanlarim(){return okuL(DEPO_SAHIP,[])}
+function ilanimiKaydet(x){const l=ilanlarim().filter(y=>String(y.id)!==String(x.id));l.unshift(x);yazL(DEPO_SAHIP,l)}
 let ilanlar=[], mesajlar=[], secilenFotolar=[];
 let aktifKat='hepsi', aktifTur='hepsi', aktifArama='', aktifSehir='hepsi', aktifIlce='hepsi', aktifMarka='hepsi', aktifYil='hepsi';
 // ---- Veri katmanı ----
 async function ilanlariYukle(){
 if(BULUT){
 const {data,error}=await db.from('ilanlar').select('*').order('id',{ascending:false});
-ilanlar=error?[]:data;
+yuklemeHatasi=!!error;if(!error)ilanlar=data||[];
 }else{
 ilanlar=okuL(DEPO_I,null);
 if(!ilanlar){ilanlar=ORNEK;yazL(DEPO_I,ilanlar)}
 }
 }
 async function ilanEkle(o){
-if(BULUT){const {error}=await db.from('ilanlar').insert([o]);return !error;}
-o.id=Date.now();ilanlar.push(o);return yazL(DEPO_I,ilanlar);
+if(BULUT){
+const {data,error}=await db.rpc('ilan_yayinla',{veri:o});
+if(error||!data)return null;
+const kayit={id:data.id,kod:data.kod,baslik:o.baslik};ilanimiKaydet(kayit);return kayit;
+}
+o.id=Date.now();ilanlar.push(o);if(!yazL(DEPO_I,ilanlar))return null;
+const kayit={id:o.id,kod:'demo-'+o.id,baslik:o.baslik};ilanimiKaydet(kayit);return kayit;
 }
 async function mesajlariYukle(){
+const benim=ilanlarim();
+if(!benim.length){mesajlar=[];return true}
 if(BULUT){
-const {data,error}=await db.from('mesajlar').select('*').order('id',{ascending:false});
-mesajlar=error?[]:data;
-}else{mesajlar=okuL(DEPO_M,[])}
+const {data,error}=await db.rpc('mesajlarim',{kodlar:benim.map(x=>x.kod).filter(k=>!String(k).startsWith('demo-'))});
+if(error)return false;
+mesajlar=data||[];
+}else{const idler=benim.map(x=>String(x.id));mesajlar=okuL(DEPO_M,[]).filter(m=>idler.includes(String(m.ilan_id)))}
+return true;
+}
+async function kodEkle(){
+const k=v('kodGir');if(!k)return;
+if(!BULUT){bildir('Şu anda kod eklenemiyor.',true);return}
+const {data,error}=await db.rpc('kod_kontrol',{k});
+if(error||!data){bildir('Bu kod geçerli değil ya da bağlantı sorunu var.',true);return}
+ilanimiKaydet({id:data.id,kod:k,baslik:data.baslik});await panelAc();
 }
 async function mesajEkle(o){
 if(BULUT){const {error}=await db.from('mesajlar').insert([o]);return !error;}
@@ -511,6 +530,9 @@ let v=ilanlar.filter(i=>
 (aktifMarka==='hepsi'||i.marka===aktifMarka)&&(aktifYil==='hepsi'||(i.yil&&Number(i.yil)>=Number(aktifYil)))&&
 (aktifArama===''||((i.baslik+i.aciklama+i.sehir+i.ilce+(i.mahalle||'')+(i.marka||'')+(i.model||'')).toLocaleLowerCase('tr-TR').includes(aktifArama)))
 );
+if(yuklemeHatasi&&!ilanlar.length){
+document.getElementById('sonucSay').textContent='';
+grid.innerHTML=`<div class="bos">${ik('uyari')}<b>İlanlar şu anda yüklenemiyor</b>Bağlantı sorunu var. Biraz sonra yeniden deneyin.<br><button type="button" class="ikincil-btn" onclick="iskeletGoster();ilanlariYukle().then(listele)">Yeniden dene</button></div>`;return}
 document.getElementById('sonucSay').textContent=v.length+' ilan';
 if(!v.length){grid.innerHTML=`<div class="bos">${ik('ara')}<b>Bu kritere uygun ilan yok</b>Filtreleri değiştirin ya da ilk ilanı siz verin.<br><button type="button" class="ikincil-btn" onclick="ilanFormAc()">${ik('arti')}Ücretsiz İlan Ver</button></div>`;return}
 grid.innerHTML=v.map(i=>{
@@ -591,16 +613,16 @@ const btn=document.getElementById('ilanGonderBtn');btn.disabled=true;btn.innerHT
 const kat=v('f-kat'); const ikonlar={vasita:'🚗',emlak:'🏠','ikinci-el':'📦'};
 const o={kat,tur:v('f-tur'),baslik:v('f-baslik'),fiyat:Number(v('f-fiyat')),sehir:v('f-sehir'),ilce:v('f-ilce'),mahalle:v('f-mahalle'),aciklama:v('f-aciklama'),ad:v('f-ad'),tel:v('f-tel'),ikon:ikonlar[kat],fotolar:secilenFotolar.slice()};
 if(kat==='vasita'){o.marka=v('f-marka');o.model=v('f-model');o.yil=Number(v('f-yil'))}
-const ok=await ilanEkle(o);
+const sonuc=await ilanEkle(o);
 btn.disabled=false;btn.textContent='İlanı Yayınla';
-if(!ok){bildir('İlan kaydedilemedi. Fotoğraflar çok büyük olabilir ya da bağlantı sorunu var.',true);return}
+if(!sonuc){bildir('İlan kaydedilemedi. Fotoğraflar çok büyük olabilir ya da bağlantı sorunu var.',true);return}
 document.getElementById('ilanForm').reset();secilenFotolar=[];kapat('ilanOrtu');
 aktifKat='hepsi';aktifTur='hepsi';aktifArama='';aktifSehir='hepsi';aktifIlce='hepsi';vasitaFiltreGoster(false);
 basildi('#katBar button',document.querySelector('#katBar button'));
 basildi('#turFiltre .cip',document.querySelector('#turFiltre .cip'));
 document.getElementById('sehirFiltre').value='hepsi';ilceleriGuncelle();
 await ilanlariYukle();listele();
-bildir('İlanınız yayınlandı!');
+bildir('İlanınız yayınlandı! İlan kodunuz Gelen Kutusu’nda, saklayın.');
 }
 function v(id){return document.getElementById(id).value.trim()}
 function detayAc(id){
@@ -654,14 +676,19 @@ if(!ok){btn.disabled=false;btn.innerHTML=ik('gonder')+'Gönder';bildir('Mesaj g�
 document.getElementById('mesajForm').innerHTML=`<div class="not basari">${ik('tamam')}<span>Mesajın iletildi. İlan sahibi Gelen Kutusu'ndan görür.</span></div>`;
 }
 async function panelAc(){
-await mesajlariYukle();
+const tamam=await mesajlariYukle();
 yazL(SON_GORULEN,Date.now());rozetGuncelle();
-const ic=document.getElementById('panelIc');
-if(!mesajlar.length){ic.innerHTML=`<div class="bos">${ik('posta')}<b>Henüz mesaj yok</b>İlanlarınıza gelen mesajlar burada görünür.</div>`;}
-else ic.innerHTML='<div class="mesaj-kutu">'+mesajlar.map(m=>`<div class="gelen">
+const benim=ilanlarim();let h='';
+if(!benim.length)h+=`<div class="bos">${ik('posta')}<b>Bu cihazdan ilan vermediniz</b>Burada yalnızca kendi ilanlarınıza gelen mesajları görürsünüz.</div>`;
+else if(!tamam)h+=`<div class="bos">${ik('uyari')}<b>Mesajlar yüklenemedi</b>Biraz sonra yeniden deneyin.</div>`;
+else if(!mesajlar.length)h+=`<div class="bos">${ik('posta')}<b>Henüz mesaj yok</b>İlanlarınıza gelen mesajlar burada görünür.</div>`;
+else h+='<div class="mesaj-kutu">'+mesajlar.map(m=>`<div class="gelen">
 <b>${esc(m.ad)}</b> → <i>${esc(m.ilan_baslik||m.ilan||'')}</i><br>${esc(m.metin)}
 <span class="ne">${ik('tel')}${esc(m.tel)} · ${zaman(m)}</span></div>`).join('')+'</div>';
-ac('panelOrtu');
+if(benim.length)h+='<div class="alan"><b>İlanlarım ve ilan kodları</b><p class="ipucu">Kodu saklayın; başka cihazdan mesajlarınızı bu kodla görürsünüz. Kodu kimseyle paylaşmayın.</p></div><div class="mesaj-kutu">'+benim.map(x=>`<div class="gelen"><b>${esc(x.baslik)}</b><br><span style="overflow-wrap:anywhere">Kod: ${esc(x.kod)}</span></div>`).join('')+'</div>';
+h+=`<div class="alan"><label for="kodGir">Başka cihazda verdiğiniz ilanın kodu</label><input id="kodGir" autocomplete="off" placeholder="İlan kodunu yapıştırın"><button type="button" class="gonder" onclick="kodEkle()">Kodu ekle</button></div>`;
+document.getElementById('panelIc').innerHTML=h;
+if(!document.getElementById('panelOrtu').classList.contains('acik'))ac('panelOrtu');
 }
 function rozetGuncelle(){
 const son=okuL(SON_GORULEN,0);
